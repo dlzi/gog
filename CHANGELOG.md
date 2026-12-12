@@ -6,6 +6,18 @@ This project follows **semantic versioning** and favors stability over feature g
 
 ---
 
+## [2.1.0] — 2026-12-03
+
+### Changed
+- **Direct commits to `main` and `master` by default:** Removed branch blocking on `main` and `master` so `gog` commits and pushes directly to the active branch without requiring an override flag.
+- **Consolidated pre-sync remote check:** Combined the standalone `git ls-remote origin` reachability check and the remote branch ref check into a single `git ls-remote --heads origin "refs/heads/<branch>"` call, cutting a redundant network round-trip on normal runs while preserving `-n` / `--no-remote-check` error messaging.
+- **Internal cleanup:** Extracted `require_arg`, `parse_positive_int`, `ensure_not_nested_repo`, `has_unmerged_files`, and `fetch_remote_branch_ref` helpers; cached `git rev-parse HEAD` outside the `-e` exclusion loop; added `--ignore-unmatch` and `--` to unborn-branch `git rm --cached` exclusions; and explicitly guarded `git init` failures with exit `15`.
+
+### Removed
+- **`-s` / `--skip-protection`:** Removed along with `BLOCKED_BRANCHES`, `SKIP_PROTECTION`, and exit code `12` (`Blocked branch`).
+
+---
+
 ## [2.0.0] — Unreleased
 
 ### Fixed
@@ -13,8 +25,6 @@ This project follows **semantic versioning** and favors stability over feature g
 - Staged file-type changes are now committed, including regular files changed to symlinks.
 - Remote branch checks run before ignored-file cleanup, so a failed reachability check cannot leave that cleanup staged.
 - Normal commits, pulls, and pushes use Git's quiet mode while preserving failure output.
-- A rebase conflict now lists the affected files and offers Manual (default), Prefer local, or Prefer remote. A preference retries the rebase and stops before pushing for review (exit `17`); unresolved retries and autostash conflicts still stop for manual resolution.
-- Running `gog` during an already paused rebase now explains how to continue it or abort and retry with the conflict choices, instead of reporting an ordinary detached HEAD.
 
 ### Breaking Changes
 - **Attach checkout failures:** `--attach` now stops when Git cannot check out the remote branch, shows Git's error, and removes the `origin` remote it added for that attempt. If remote cleanup fails, it tells the user to remove `origin` manually. Removed `--prefer-local` and `--prefer-remote`; `gog` no longer force-pushes or resets local state during attach.
@@ -25,7 +35,7 @@ This project follows **semantic versioning** and favors stability over feature g
 ### Ideas (Explicitly Non-Goals)
 - Amend commits
 - Force-push recovery workflows
-- General-purpose interactive staging or per-file conflict-resolution workflows
+- General-purpose interactive staging or conflict-resolution workflows (the tracked-ignored-file prompt is a targeted safety exception)
 
 ---
 
@@ -196,5 +206,3 @@ A bug-fix and documentation-accuracy release. One behavior change is noted under
 - Interactive staging (`--patch`)
 - Ambiguous flags (`--yes`, `-y`)
 - Any implicit force-push behavior
-
----

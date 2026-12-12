@@ -15,14 +15,13 @@ When you run `gog`, it performs the following steps:
 1.  **Setup**: (Optional) `--start` initializes a repository and creates a new GitHub remote; `--attach` connects to an existing remote repository.
 2.  **Environment Check**: Verifies you are inside a Git repository.
 3.  **State Check**: Ensures you are on a branch (not detached HEAD).
-4.  **Branch Protection**: Blocks direct commits to `main` / `master` unless bypassed. Protection is bypassed automatically only for a run that actually does something new: a `--start` run that creates the local repo and/or the GitHub remote (re-running `--start` against an already-initialized repo does not bypass it), and a `--attach` run that successfully attaches.
-5.  **Remote Check**: Verifies `origin` and the current remote branch before ignored-file cleanup or staging. The optional initial reachability check can be skipped with `-n`.
-6.  **Ignored-File Safety Check**: Detects tracked files that match Git ignore rules. If found, asks whether to stop tracking them while retaining the local copies.
-7.  **Staging**: Stages **all changes across the repository** (`git add -A`), including any approved removals from tracking.
-8.  **Exclusion**: (Optional) unstages specific files or patterns provided via `-e`.
-9.  **Committing**: Commits with a provided message, a default "auto update", or "initial commit" if initializing or attaching.
-10. **Auto-Sync**: Pulls remote changes via `rebase` (with `--autostash`, so files you left out with `-e` don't block it) to handle edits made directly on GitHub. If commits conflict, lists the files and asks whether to resolve manually or retry while preferring local or remote edits.
-11. **Pushing**: Pushes to the current branch and sets upstream if needed.
+4.  **Remote Check**: Verifies `origin` and the current remote branch before ignored-file cleanup or staging.
+5.  **Ignored-File Safety Check**: Detects tracked files that match Git ignore rules. If found, asks whether to stop tracking them while retaining the local copies.
+6.  **Staging**: Stages **all changes across the repository** (`git add -A`), including any approved removals from tracking.
+7.  **Exclusion**: (Optional) unstages specific files or patterns provided via `-e`.
+8.  **Committing**: Commits with a provided message, a default "auto update", or "initial commit" if initializing or attaching.
+9.  **Auto-Sync**: Pulls remote changes via `rebase` (with `--autostash`, so files you left out with `-e` don't block it) to handle edits made directly on GitHub.
+10. **Pushing**: Pushes to the current branch (including `main` and `master`) and sets upstream if needed.
 
 ---
 
@@ -42,14 +41,12 @@ Developed and tested with Bash 5.2 and Git 2.43.
 ```bash
 chmod +x gog
 sudo install -m 755 gog /usr/local/bin/gog
-
 ```
 
 Verify:
 
 ```bash
 gog --help
-
 ```
 
 ---
@@ -60,7 +57,6 @@ gog --help
 
 ```bash
 gog
-
 ```
 
 *Note: `gog` is quiet by default on normal runs. It still displays warnings, errors and confirmation prompts; use `--verbose` for detailed output.*
@@ -74,7 +70,6 @@ gog
 | `--attach <url>` | Attach the current folder to an existing remote repository. |
 | `--branch <name>` | With `--attach`: branch to check out (default: the remote's default branch, then `main` / `master`). |
 | `-e`, `--exclude <path>` | Leave a file or pattern out of this commit. Repeatable. |
-| `-s`, `--skip-protection` | Allow committing directly to `main` / `master`. |
 | `--sync` | Run the sync phase even if there is nothing to commit. |
 | `-p`, `--pull` | Pull the current branch from `origin` using rebase and autostash, without staging, committing, or pushing. |
 | `-n`, `--no-remote-check` | Skip the initial remote reachability check. |
@@ -91,13 +86,7 @@ Anything else that starts with `-` is rejected with an error (exit `1`) rather t
 gog -p
 ```
 
-This pulls the current branch from `origin` with `git pull --rebase --autostash`, including on `main` or `master`. Git temporarily stashes local uncommitted changes and attempts to restore them; previously staged changes may be restored as unstaged changes. It does not run the staging, commit, or push phases. The branch must already exist on `origin`. If local commits conflict with remote changes, `gog` lists the conflicted files and asks for Manual (`m`, Enter, or no input), Prefer local (`l`), or Prefer remote (`r`). Manual leaves the rebase paused: resolve the files, stage them with `git add -- <resolved-files>`, and run `git rebase --continue`.
-
-A preference aborts and retries the rebase against the commit already fetched. For text files, it chooses the selected side in conflicting hunks and keeps nonconflicting changes from both sides. For binary conflicts, Git may choose an entire file. Either preference can discard changes from the other side. If the retry or autostash still conflicts, resolve the unmerged files manually; check `git stash list` for an autostash conflict. Use `--verbose` to show `gog` progress messages. `-p` cannot be combined with a commit message or other workflow options.
-
-The same conflict choices apply to normal sync (`gog` or `gog -s`). After a successful local or remote preference, `gog` exits `17` without pushing and prints commands to review the rebased changes and push manually. A normal conflict-free sync still pushes automatically.
-
-If a previous run already left a rebase paused, rerunning `gog` reports that state instead of an ordinary detached-HEAD error. Resolve and continue the rebase manually, or run `git rebase --abort` followed by `gog -p` to retry with the conflict choices. Aborting keeps the original local commit but discards any conflict-resolution edits made after the rebase stopped.
+This pulls the current branch from `origin` with `git pull --rebase --autostash`. Git temporarily stashes local uncommitted changes and attempts to restore them; previously staged changes may be restored as unstaged changes. It does not run the staging, commit, or push phases. The branch must already exist on `origin`. For a commit rebase conflict, resolve it with `git rebase --continue`; for an autostash conflict, resolve the unmerged files and check `git stash list` for the saved changes. Use `--verbose` to show `gog` progress messages. `-p` cannot be combined with a commit message or other workflow options.
 
 ### New Project Initialization
 
@@ -105,7 +94,6 @@ To completely set up a brand-new local directory and sync it to GitHub instantly
 
 ```bash
 gog --start
-
 ```
 
 This command will seamlessly:
@@ -114,7 +102,7 @@ This command will seamlessly:
 2. Initialize a local Git repository if one does not already exist.
 3. Ask `Create a default .gitignore? (Y/n)` if there is none yet. `n` or `no` (any case) skips it; anything else, including Enter, creates a basic one covering logs, OS files, `node_modules/`, Python virtualenv folders (`.venv/`, `venv/`, `env/`), build outputs, editor folders and local `.env` files. It is deliberately small — add language-specific rules (for example `__pycache__/`) yourself.
 4. Ask for a GitHub repository name (default: the current folder name with spaces turned into hyphens) and `Make repository Public? (y/N)`. `y` or `yes` (any case) makes it public; anything else, including Enter, makes it private.
-5. Execute `gh repo create` behind the scenes to provision the remote repo, set up `origin`, override temporary initial branch protection, and execute the core staging/sync pipeline.
+5. Execute `gh repo create` behind the scenes to provision the remote repo, set up `origin`, and execute the core staging/sync pipeline.
 
 With no input available (closed stdin), every prompt falls back to its default: create the `.gitignore`, use the folder name, private repository.
 
@@ -122,10 +110,9 @@ To create the new GitHub repository inside a specific organization instead of yo
 
 ```bash
 gog --start --org my-organization
-
 ```
 
-When `--org` is used, enter only the repository name at the prompt. `gog` builds the GitHub target as `my-organization/repository-name`. `--org` without `--start` is an error, and it also exits if `origin` already exists instead of being ignored. The organization name is validated as a proper GitHub org/user name (letters, digits, single hyphens between them; no leading, trailing, or consecutive hyphens, and no spaces or slashes). A `/` in the repository name itself is also rejected at the prompt, whether or not `--org` is used, since it would otherwise silently retarget the repo to a different owner.
+When `--org` is used, enter only the repository name at the prompt. `gog` builds the GitHub target as `my-organization/repository-name`. `--org` without `--start` is an error, and it also exits if `origin` already exists instead of being ignored. The organization name is validated as a proper GitHub org/user name (letters, digits, single hyphens between them; no leading, trailing, or consecutive hyphens, spaces, or slashes). A `/` in the repository name itself is also rejected at the prompt, whether or not `--org` is used, since it would otherwise silently retarget the repo to a different owner.
 
 ### Attach to an existing remote
 
@@ -135,7 +122,7 @@ To link an existing directory to a remote repository:
 gog --attach https://github.com/owner/repo.git
 ```
 
-By default, `gog` uses the remote's default branch. If the remote does not advertise one, it looks for `main` or `master`; use `--branch <name>` to specify another branch. Attaching an empty folder simply checks out the remote branch and exits `0` — there is nothing to commit. A successful attach also bypasses branch protection for that run. Running `--attach` inside a child folder of another Git repository is refused so it cannot attach the parent repository by mistake.
+By default, `gog` uses the remote's default branch. If the remote does not advertise one, it looks for `main` or `master`; use `--branch <name>` to specify another branch. Attaching an empty folder simply checks out the remote branch and exits `0` — there is nothing to commit. Running `--attach` inside a child folder of another Git repository is refused so it cannot attach the parent repository by mistake.
 
 The remote's reachability is checked within the `--remote-timeout` limit (default 5 seconds); the fetch that follows is not timed out.
 
@@ -149,21 +136,18 @@ Remote reachability checks default to a 5-second timeout. On slow connections th
 
 ```bash
 gog --remote-timeout 15
-
 ```
 
 ### Custom commit message
 
 ```bash
 gog "Refactor auth logic"
-
 ```
 
 For a message that starts with `-`, put `--` before it:
 
 ```bash
 gog -- "-1 server crash fix"
-
 ```
 
 ### Excluding files or patterns
@@ -172,7 +156,6 @@ To stage everything *except* specific files (e.g., config files or logs), use th
 
 ```bash
 gog -e "config.json" -e "*.log" "Update core logic"
-
 ```
 
 Excluded files stay exactly as they are in your working directory — a modified file remains modified (and uncommitted) afterwards, and `gog` stashes and restores it around the rebase.
@@ -220,24 +203,12 @@ touch a/.gitkeep a/b/.gitkeep a/b/c/.gitkeep
 
 Commit the placeholder files with your normal Git or `gog` workflow.
 
-### Bypass branch protection
-
-To allow committing directly to `main` or `master`:
-
-```bash
-gog -s
-# OR
-gog --skip-protection
-
-```
-
 ### Verbose mode
 
 To see detailed output (staging, rebase status, push confirmation):
 
 ```bash
 gog --verbose
-
 ```
 
 ---
@@ -247,16 +218,16 @@ gog --verbose
 `gog` operates in **momentum mode**, not precision mode.
 
 * **Whole-Repo Staging**: Everything changed is staged; specific file paths don't matter, though you can exclude outliers with `-e`.
+* **Direct Branch Commits**: Commits directly to your active branch (including `main` and `master`) by default.
 * **Linear History**: Uses `rebase` during sync to keep your commit history clean and straight.
-* **Safety First**: Defaults to manual resolution for rebase conflicts and asks before untracking ignored files.
+* **Safety First**: Stops on rebase conflicts and requires explicit approval before untracking ignored files in the normal commit workflow.
 
 ---
 
 ## 🔐 Safety Guarantees
 
-* **Protected Branches**: Blocks `main/master` by default to prevent accidents. This protection is only bypassed for a `--start` run that actually initializes the local repo or creates the GitHub remote, or a `--attach` run that attaches successfully — running `--start` again afterward behaves like a normal `gog` invocation and respects branch protection as usual.
-* **Safe Rebase**: A local or remote preference applies only after an explicit choice. Manual resolution is the default; a successful preference stops before pushing so you can review the rebased changes.
-* **Network Aware**: Fails fast (configurable via `--remote-timeout`, default 5s) on every remote *reachability check* — the initial check, the pre-sync branch check, and the reachability check at the start of `--attach`. The actual `git fetch` / `git pull --rebase` / `git push` transfers are not artificially timed out, so a slow-but-working transfer on a large repo won't be killed early.
+* **Safe Rebase**: Will not overwrite local work; if GitHub and local changes conflict, it exits for safety.
+* **Network Aware**: Fails fast (configurable via `--remote-timeout`, default 5s) on every remote *reachability check* — the pre-sync branch/reachability check and the reachability check at the start of `--attach`. The actual `git fetch` / `git pull --rebase` / `git push` transfers are not artificially timed out, so a slow-but-working transfer on a large repo won't be killed early.
 * **Preserves Ignored Local Files**: With confirmation, removes ignored files only from the Git index (`--cached`), not the working directory.
 * **No Force Pushes**: `gog` never force-pushes.
 * **Attach Checkout Errors**: If Git cannot check out the remote branch, `gog` stops for manual resolution.
@@ -270,17 +241,13 @@ gog --verbose
 | `0` | Success (commit and/or sync completed, pull completed, a successful `--attach` with nothing to commit, or `--help`/`--version`) |
 | `1` | Usage or environment error: unknown or invalid option, option combination not allowed, not a Git repository, `--attach` validation, branch-detection, or checkout failure, nested repository for `--start`, missing `gh`, Bash older than 4.4, missing `timeout` |
 | `10` | Nothing to commit locally (use `--sync` to run the sync phase anyway) |
-| `11` | Detached HEAD with no rebase in progress |
-| `12` | Blocked branch (use `-s` to bypass) |
+| `11` | Detached HEAD |
 | `13` | Remote/network error (unreachable origin, failed `gh repo create`, failed push, or a `pull --rebase` failure that isn't an actual conflict) |
-| `14` | Pull conflict left for manual resolution, still unresolved, or a rebase already in progress — resolve the unmerged files; run `git rebase --continue` if a rebase is in progress, or check `git stash list` if applying the autostash conflicted |
-| `15` | Local Git operation failed (`git add -A`, `git commit`, or untracking an ignored file) |
+| `14` | Pull conflict — resolve the unmerged files; run `git rebase --continue` if a rebase is in progress, or check `git stash list` if applying the autostash conflicted |
+| `15` | Local Git operation failed (`git init`, `git add -A`, `git commit`, or untracking an ignored file) |
 | `16` | Ignored tracked-file cleanup declined or not confirmed (including EOF/non-interactive input) |
-| `17` | Rebase completed with a local or remote preference during sync; review the result and push manually |
 
-The `git init` commands in `--start` and `--attach` are not individually guarded; if one fails, `gog` exits with Git's own exit status.
-
-**Output streams:** errors, warnings, and confirmation prompts go to stderr. Progress messages (shown with `--verbose`, `--start` or `--attach`), `--version` and `--help` go to stdout.
+**Output streams:** errors, warnings and the ignored-file prompt go to stderr. Progress messages (shown with `--verbose`, `--start` or `--attach`), `--version` and `--help` go to stdout.
 
 ---
 

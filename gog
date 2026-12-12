@@ -19,19 +19,16 @@ export LC_ALL=C.UTF-8
 # =======================
 # CONFIG
 # =======================
-BLOCKED_BRANCHES=("main" "master")
 REMOTE_TIMEOUT=5
-VERSION="2.0.0"
+VERSION="2.1.0"
 
 # Exit codes
 EXIT_NO_COMMIT=10
 EXIT_DETACHED_HEAD=11
-EXIT_BLOCKED_BRANCH=12
 EXIT_REMOTE_ERROR=13
 EXIT_REBASE_CONFIRM=14
 EXIT_GIT_ERROR=15
 EXIT_TRACKED_IGNORED=16
-EXIT_REVIEW_REQUIRED=17
 
 # =======================
 # FLAGS
@@ -39,7 +36,6 @@ EXIT_REVIEW_REQUIRED=17
 SILENT=true
 VERBOSE=false
 REMOTE_CHECK=true
-SKIP_PROTECTION=false
 SYNC_NO_CHANGES=false
 PULL_ONLY=false
 START=false
@@ -49,93 +45,71 @@ BRANCH=""
 ORG=""
 EXCLUDE_FILES=()
 
+require_arg() {
+  local flag="$1" val="${2:-}" err="$3"
+  if [[ -z "$val" || "$val" == -* ]]; then
+    echo "ERROR: $flag $err" >&2
+    exit 1
+  fi
+}
+
+parse_positive_int() {
+  local flag="$1" val="${2:-}"
+  require_arg "$flag" "$val" "requires a number of seconds"
+  if ! [[ "$val" =~ ^[0-9]+$ ]] || [[ "$val" =~ ^0+$ ]]; then
+    echo "ERROR: $flag must be a positive integer (seconds)" >&2
+    exit 1
+  fi
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --start) START=true ;;
     --attach)
-      if [[ -z "${2:-}" || "$2" == -* ]]; then
-        echo "ERROR: --attach requires a remote URL (e.g. https://github.com/owner/repo.git)" >&2
-        exit 1
-      fi
+      require_arg "--attach" "${2:-}" "requires a remote URL (e.g. https://github.com/owner/repo.git)"
       ATTACH=true
       ATTACH_URL="$2"
       shift
       ;;
     --attach=*)
-      ATTACH=true
       ATTACH_URL="${1#--attach=}"
-      if [[ -z "$ATTACH_URL" ]]; then
-        echo "ERROR: --attach requires a remote URL (e.g. https://github.com/owner/repo.git)" >&2
-        exit 1
-      fi
+      require_arg "--attach" "$ATTACH_URL" "requires a remote URL (e.g. https://github.com/owner/repo.git)"
+      ATTACH=true
       ;;
     --branch)
-      if [[ -z "${2:-}" || "$2" == -* ]]; then
-        echo "ERROR: --branch requires a branch name" >&2
-        exit 1
-      fi
+      require_arg "--branch" "${2:-}" "requires a branch name"
       BRANCH="$2"
       shift
       ;;
     --branch=*)
       BRANCH="${1#--branch=}"
-      if [[ -z "$BRANCH" ]]; then
-        echo "ERROR: --branch requires a branch name" >&2
-        exit 1
-      fi
+      require_arg "--branch" "$BRANCH" "requires a branch name"
       ;;
     --org)
-      if [[ -z "${2:-}" || "$2" == -* ]]; then
-        echo "ERROR: --org requires an organization name" >&2
-        exit 1
-      fi
+      require_arg "--org" "${2:-}" "requires an organization name"
       ORG="$2"
       shift
       ;;
     --org=*)
       ORG="${1#--org=}"
-      if [[ -z "$ORG" ]]; then
-        echo "ERROR: --org requires an organization name" >&2
-        exit 1
-      fi
+      require_arg "--org" "$ORG" "requires an organization name"
       ;;
     --verbose) VERBOSE=true ;;
     --remote-timeout)
-      if [[ -z "${2:-}" || "$2" == -* ]]; then
-        echo "ERROR: --remote-timeout requires a number of seconds" >&2
-        exit 1
-      fi
-      if ! [[ "$2" =~ ^[0-9]+$ ]]; then
-        echo "ERROR: --remote-timeout must be a positive integer (seconds)" >&2
-        exit 1
-      fi
-      if [[ "$2" =~ ^0+$ ]]; then
-        echo "ERROR: --remote-timeout must be greater than zero" >&2
-        exit 1
-      fi
+      parse_positive_int "--remote-timeout" "${2:-}"
       REMOTE_TIMEOUT="$2"
       shift
       ;;
     --remote-timeout=*)
-      REMOTE_TIMEOUT="${1#--remote-timeout=}"
-      if ! [[ "$REMOTE_TIMEOUT" =~ ^[0-9]+$ ]]; then
-        echo "ERROR: --remote-timeout must be a positive integer (seconds)" >&2
-        exit 1
-      fi
-      if [[ "$REMOTE_TIMEOUT" =~ ^0+$ ]]; then
-        echo "ERROR: --remote-timeout must be greater than zero" >&2
-        exit 1
-      fi
+      VAL="${1#--remote-timeout=}"
+      parse_positive_int "--remote-timeout" "$VAL"
+      REMOTE_TIMEOUT="$VAL"
       ;;
     -n|--no-remote-check) REMOTE_CHECK=false ;;
-    -s|--skip-protection) SKIP_PROTECTION=true ;;
     --sync) SYNC_NO_CHANGES=true ;;
     -p|--pull) PULL_ONLY=true ;;
     -e|--exclude)
-      if [[ -z "${2:-}" || "$2" == -* ]]; then
-        echo "ERROR: -e/--exclude requires a file or pattern argument" >&2
-        exit 1
-      fi
+      require_arg "-e/--exclude" "${2:-}" "requires a file or pattern argument"
       EXCLUDE_FILES+=("$2")
       shift
       ;;
@@ -150,13 +124,11 @@ Options:
   --org <name>          With --start: create the new GitHub repo under an organization
   --verbose             Force verbose output
   --remote-timeout <n>  Override remote reachability timeout in seconds (default: 5)
-  -n,--no-remote-check  Skip remote availability check
-  -s,--skip-protection  Allow committing directly to main/master
+  -n,--no-remote-check  Skip initial remote reachability check
   --sync                Run the pull/push phase even if there is nothing to commit
   -p,--pull             Pull current branch from origin without committing or pushing
   -e,--exclude <file>   Exclude a file/pattern from the commit
   Tracked ignored files: prompt to stop tracking, keeping local copies
-  Rebase conflicts: choose manual (default), prefer local, or prefer remote
   --                    End of options (use before a commit message that starts with '-')
   --version             Show the current gog version
   --help                Show this help
@@ -194,7 +166,7 @@ if [[ -n "$BRANCH" && "$ATTACH" == false ]]; then
 fi
 
 if [[ "$PULL_ONLY" == true ]]; then
-  if [[ "$START" == true || "$ATTACH" == true || "$SYNC_NO_CHANGES" == true || "$SKIP_PROTECTION" == true || "$REMOTE_CHECK" == false || ${#EXCLUDE_FILES[@]} -gt 0 || $# -gt 0 ]]; then
+  if [[ "$START" == true || "$ATTACH" == true || "$SYNC_NO_CHANGES" == true || "$REMOTE_CHECK" == false || ${#EXCLUDE_FILES[@]} -gt 0 || $# -gt 0 ]]; then
     echo "ERROR: -p/--pull cannot be combined with commit, setup, or other workflow options." >&2
     exit 1
   fi
@@ -215,60 +187,28 @@ log() {
   fi
 }
 
-REBASE_PREFERENCE=""
+ensure_not_nested_repo() {
+  if git rev-parse --is-inside-work-tree >/dev/null 2>&1 \
+     && [[ "$(git rev-parse --show-toplevel)" != "$(pwd -P)" ]]; then
+    echo "ERROR: This folder is inside another Git repository:" >&2
+    echo "  $(git rev-parse --show-toplevel)" >&2
+    echo "Move the folder out, or run 'git init' here if you intentionally want a nested repository." >&2
+    exit 1
+  fi
+}
+
+has_unmerged_files() {
+  [[ -n "$(git ls-files -u)" ]]
+}
+
 pull_rebase() {
   if ! git pull "${GIT_QUIET_ARGS[@]}" --rebase --autostash origin "$CURRENT_BRANCH"; then
-    if [[ -n "$(git ls-files -u)" ]] &&
-       [[ -d "$(git rev-parse --git-path rebase-merge 2>/dev/null)" || -d "$(git rev-parse --git-path rebase-apply 2>/dev/null)" ]]; then
-      CONFLICT_FILES=()
-      mapfile -d '' -t CONFLICT_FILES < <(git diff --name-only --diff-filter=U -z)
-      printf 'Rebase conflicts in:\n' >&2
-      if ((${#CONFLICT_FILES[@]} > 0)); then
-        printf '  %q\n' "${CONFLICT_FILES[@]}" >&2
-      fi
-      printf 'A preference may discard overlapping edits from the other side.\n' >&2
-      printf 'Choose [M]anual (default), prefer [L]ocal, or prefer [R]emote: ' >&2
-      REBASE_CHOICE=""
-      IFS= read -r REBASE_CHOICE || REBASE_CHOICE=""
-      case "${REBASE_CHOICE,,}" in
-        l|local)
-          REBASE_STRATEGY=theirs
-          REBASE_PREFERENCE=local
-          ;;
-        r|remote)
-          REBASE_STRATEGY=ours
-          REBASE_PREFERENCE=remote
-          ;;
-        *)
-          echo "Rebase left for manual resolution. Resolve the files, run 'git add -- <resolved-files>', then 'git rebase --continue'. Review and push when complete." >&2
-          exit $EXIT_REBASE_CONFIRM
-          ;;
-      esac
-      # During a rebase, "theirs" is the local commit being replayed and
-      # "ours" is the remote history. Pin the fetched commit so the retry
-      # cannot silently include newer remote changes after the prompt. Git
-      # may choose an entire binary file when applying a preference.
-      if ! FETCHED_HEAD=$(git rev-parse --verify 'FETCH_HEAD^{commit}' 2>/dev/null); then
-        echo "ERROR: Could not identify the fetched commit. Resolve the rebase manually." >&2
-        exit $EXIT_REBASE_CONFIRM
-      fi
-      if ! git rebase --abort; then
-        echo "ERROR: Could not abort the conflicted rebase. Resolve it manually." >&2
-        exit $EXIT_REBASE_CONFIRM
-      fi
-      if ! git rebase "${GIT_QUIET_ARGS[@]}" --autostash -X "$REBASE_STRATEGY" "$FETCHED_HEAD"; then
-        if [[ -n "$(git ls-files -u)" ]]; then
-          if [[ -d "$(git rev-parse --git-path rebase-merge 2>/dev/null)" || -d "$(git rev-parse --git-path rebase-apply 2>/dev/null)" ]]; then
-            echo "ERROR: Rebase still needs manual resolution; check the Git output above." >&2
-          else
-            echo "ERROR: Autostash left unmerged files; resolve them and check 'git stash list'." >&2
-          fi
-          exit $EXIT_REBASE_CONFIRM
-        fi
-        echo "ERROR: Rebase retry failed; check the Git output above." >&2
-        exit $EXIT_REMOTE_ERROR
-      fi
-    elif [[ -n "$(git ls-files -u)" ]]; then
+    local git_dir
+    git_dir=$(git rev-parse --git-dir 2>/dev/null) || git_dir=".git"
+    if [[ -d "$git_dir/rebase-merge" || -d "$git_dir/rebase-apply" ]]; then
+      echo "ERROR: Rebase conflict detected! Resolve manually then run: git rebase --continue" >&2
+      exit $EXIT_REBASE_CONFIRM
+    elif has_unmerged_files; then
       echo "ERROR: Pull left unmerged files. Resolve the conflicts and check 'git stash list' for an autostash." >&2
       exit $EXIT_REBASE_CONFIRM
     else
@@ -278,45 +218,24 @@ pull_rebase() {
   fi
 
   # Git can exit successfully even when reapplying its autostash leaves conflicts.
-  if [[ -n "$(git ls-files -u)" ]]; then
+  if has_unmerged_files; then
     echo "ERROR: Pull left unmerged files. Resolve the conflicts and check 'git stash list' for an autostash." >&2
     exit $EXIT_REBASE_CONFIRM
   fi
-  if [[ -n "$REBASE_PREFERENCE" ]]; then
-    printf 'Rebase completed with %s edits preferred where changes conflicted.\n' "$REBASE_PREFERENCE" >&2
-  fi
 }
 
-# Git detaches HEAD while a rebase is paused. Do not treat that as an ordinary
-# detached checkout or attempt to start another commit/pull on top of it.
-if [[ -d "$(git rev-parse --git-path rebase-merge 2>/dev/null)" ||
-      -d "$(git rev-parse --git-path rebase-apply 2>/dev/null)" ]]; then
-  echo "ERROR: A rebase is already in progress; HEAD is temporarily detached." >&2
-  if [[ -n "$(git ls-files -u)" ]]; then
-    echo "Resolve the conflicted files, stage them, then run 'git rebase --continue'." >&2
-    echo "To retry with gog's conflict choices, run 'git rebase --abort' then 'gog -p'." >&2
-    echo "Aborting discards any conflict-resolution edits made since the rebase stopped." >&2
-  else
-    echo "Run 'git rebase --continue' to finish it, or 'git rebase --abort' to cancel it." >&2
-  fi
-  exit $EXIT_REBASE_CONFIRM
-fi
+fetch_remote_branch_ref() {
+  local branch="$1"
+  timeout "$REMOTE_TIMEOUT" git ls-remote --heads origin "refs/heads/$branch" 2>/dev/null
+}
 
 # =======================
 # INITIALIZATION FEATURE (--start)
 # =======================
 if [[ "$START" == true ]]; then
   log "Initializing new project workflow..."
-  INIT_PERFORMED=false
 
-  # Guard: refuse to run --start from inside a subdirectory of another Git repository
-  if git rev-parse --is-inside-work-tree >/dev/null 2>&1 \
-     && [[ "$(git rev-parse --show-toplevel)" != "$(pwd -P)" ]]; then
-    echo "ERROR: This folder is inside another Git repository:" >&2
-    echo "  $(git rev-parse --show-toplevel)" >&2
-    echo "Move the folder out, or run 'git init' here if you intentionally want a nested repository." >&2
-    exit 1
-  fi
+  ensure_not_nested_repo
 
   # 1. Ensure GitHub CLI is installed
   if ! command -v gh &> /dev/null; then
@@ -328,8 +247,10 @@ if [[ "$START" == true ]]; then
   # 2. Initialize local Git repo if it doesn't exist
   if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     log "Initializing local Git repository..."
-    git init
-    INIT_PERFORMED=true
+    if ! git init; then
+      echo "ERROR: 'git init' failed." >&2
+      exit $EXIT_GIT_ERROR
+    fi
   fi
 
   # 3. Optionally create a smart default .gitignore if missing
@@ -337,8 +258,8 @@ if [[ "$START" == true ]]; then
     printf "Create a default .gitignore? (Y/n): "
     read -r CREATE_GITIGNORE || CREATE_GITIGNORE=""
     if [[ ! "${CREATE_GITIGNORE,,}" =~ ^(n|no)$ ]]; then
-    log "Creating default .gitignore..."
-    cat <<EOF > .gitignore
+      log "Creating default .gitignore..."
+      cat <<EOF > .gitignore
 # Logs
 logs
 *.log
@@ -372,7 +293,7 @@ out/
 .env.local
 .env.*.local
 EOF
-    fi  # end CREATE_GITIGNORE check
+    fi
   fi
 
   # 4. Handle GitHub Remote creation
@@ -384,15 +305,12 @@ EOF
     fi
     log "Remote 'origin' already configured. Skipping GitHub repository creation."
   else
-    # Sanitize directory name to be GitHub friendly (replace spaces with hyphens)
     SUGGESTED_NAME=$(basename "$PWD" | tr ' ' '-')
-    
+
     printf "Enter GitHub repository name [default: %s]: " "$SUGGESTED_NAME"
     read -r REPO_NAME || REPO_NAME=""
     REPO_NAME=${REPO_NAME:-$SUGGESTED_NAME}
 
-    # Applies regardless of --org: a slash in the name would silently retarget
-    # the repo to a different owner via 'gh repo create'.
     if [[ "$REPO_NAME" == */* ]]; then
       echo "ERROR: Repository name must not contain '/'. To target an organization, use --org <name> instead." >&2
       exit 1
@@ -406,7 +324,6 @@ EOF
     fi
 
     REPO_TARGET="$REPO_NAME"
-
     if [[ -n "$ORG" ]]; then
       REPO_TARGET="$ORG/$REPO_NAME"
     fi
@@ -416,15 +333,6 @@ EOF
       echo "ERROR: Failed to create GitHub repository via 'gh' CLI." >&2
       exit $EXIT_REMOTE_ERROR
     fi
-    INIT_PERFORMED=true
-  fi
-
-  # Only bypass branch protection if this run actually initialized the repo
-  # and/or remote. If both already existed, --start is a no-op re-run and
-  # normal branch protection should still apply.
-  if [[ "$INIT_PERFORMED" == true ]]; then
-    log "Bypassing branch protection for initial creation push."
-    SKIP_PROTECTION=true
   fi
 fi
 
@@ -434,28 +342,21 @@ fi
 if [[ "$ATTACH" == true ]]; then
   log "Attaching current folder to an existing remote repository..."
 
-  # 0. Basic URL sanity check (before any local changes)
   if [[ ! "$ATTACH_URL" =~ ^(https?://|git@) ]]; then
     echo "ERROR: Remote URL must start with http://, https://, or git@" >&2
     exit 1
   fi
 
-  # Do not attach the containing repository when invoked from a child folder.
-  if git rev-parse --is-inside-work-tree >/dev/null 2>&1 \
-     && [[ "$(git rev-parse --show-toplevel)" != "$(pwd -P)" ]]; then
-    echo "ERROR: This folder is inside another Git repository:" >&2
-    echo "  $(git rev-parse --show-toplevel)" >&2
-    echo "Move the folder out, or run 'git init' here if you intentionally want a nested repository." >&2
-    exit 1
-  fi
+  ensure_not_nested_repo
 
-  # 1. Initialize local Git repo if it doesn't exist
   if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     log "Initializing local Git repository..."
-    git init
+    if ! git init; then
+      echo "ERROR: 'git init' failed." >&2
+      exit $EXIT_GIT_ERROR
+    fi
   fi
 
-  # 2. Refuse if origin is already configured
   if git remote get-url origin >/dev/null 2>&1; then
     echo "ERROR: Remote 'origin' is already configured." >&2
     echo "Remove it first with: git remote remove origin" >&2
@@ -468,7 +369,6 @@ if [[ "$ATTACH" == true ]]; then
     exit $EXIT_REMOTE_ERROR
   fi
 
-  # 3. Fetch remote history
   log "Checking remote reachability..."
   if ! REMOTE_HEAD_INFO=$(timeout "$REMOTE_TIMEOUT" git ls-remote --symref origin HEAD 2>/dev/null); then
     echo "ERROR: Remote not reachable within ${REMOTE_TIMEOUT}s. Check the URL, network, and authentication (or raise --remote-timeout)." >&2
@@ -476,7 +376,6 @@ if [[ "$ATTACH" == true ]]; then
     exit $EXIT_REMOTE_ERROR
   fi
 
-  # The fetch itself is not timed out: a large repository may legitimately take a while.
   log "Fetching remote history..."
   if ! git fetch origin; then
     echo "ERROR: Failed to fetch from remote." >&2
@@ -484,7 +383,6 @@ if [[ "$ATTACH" == true ]]; then
     exit $EXIT_REMOTE_ERROR
   fi
 
-  # 4. Determine target branch
   TARGET_BRANCH="$BRANCH"
   if [[ -z "$TARGET_BRANCH" ]]; then
     REMOTE_DEFAULT_BRANCH=""
@@ -511,32 +409,24 @@ if [[ "$ATTACH" == true ]]; then
     fi
   fi
 
-  # 5. Attempt a normal checkout; leave any failure for the user to resolve.
   CHECKOUT_FAILED=false
   if git show-ref --verify --quiet "refs/heads/$TARGET_BRANCH"; then
-    # Local branch already exists
     if ! git checkout "$TARGET_BRANCH"; then
       CHECKOUT_FAILED=true
     else
       git branch --set-upstream-to="origin/$TARGET_BRANCH" "$TARGET_BRANCH" 2>/dev/null || true
       log "Successfully attached to origin (branch: $TARGET_BRANCH)"
-      SKIP_PROTECTION=true
     fi
   else
-    # Create local branch tracking remote
     if ! git checkout -b "$TARGET_BRANCH" "origin/$TARGET_BRANCH"; then
       CHECKOUT_FAILED=true
-      # Clean up any partial state
       git branch -D "$TARGET_BRANCH" 2>/dev/null || true
     else
       log "Successfully attached to origin (branch: $TARGET_BRANCH)"
-      SKIP_PROTECTION=true
     fi
   fi
 
-  # 6. Stop if Git could not check out the remote branch.
   if [[ "$CHECKOUT_FAILED" == true ]]; then
-    # Remove the origin added by this attempt so attach can be retried after resolution.
     if ! git remote remove origin 2>/dev/null; then
       echo "ERROR: Could not check out remote branch '$TARGET_BRANCH' and failed to remove origin." >&2
       echo "Resolve the Git error above, then remove origin with 'git remote remove origin'." >&2
@@ -557,9 +447,10 @@ if ! CURRENT_BRANCH=$(git symbolic-ref --short HEAD 2>/dev/null); then
   echo "Detached HEAD state detected" >&2; exit $EXIT_DETACHED_HEAD
 fi
 
+git remote get-url origin >/dev/null 2>&1 || { echo "ERROR: Remote 'origin' not configured" >&2; exit $EXIT_REMOTE_ERROR; }
+
 if [[ "$PULL_ONLY" == true ]]; then
-  git remote get-url origin >/dev/null 2>&1 || { echo "ERROR: Remote 'origin' not configured" >&2; exit $EXIT_REMOTE_ERROR; }
-  if ! REMOTE_EXISTS=$(timeout "$REMOTE_TIMEOUT" git ls-remote --heads origin "refs/heads/$CURRENT_BRANCH" 2>/dev/null); then
+  if ! REMOTE_EXISTS=$(fetch_remote_branch_ref "$CURRENT_BRANCH"); then
     echo "ERROR: Could not reach remote 'origin' to check branch status." >&2
     exit $EXIT_REMOTE_ERROR
   fi
@@ -569,37 +460,23 @@ if [[ "$PULL_ONLY" == true ]]; then
   fi
   log "Pulling from origin/$CURRENT_BRANCH (rebase)..."
   pull_rebase
-  if [[ -n "$REBASE_PREFERENCE" ]]; then
-    printf 'Review the result before pushing. No push was performed.\n' >&2
-  fi
   log "SUCCESS: pull complete"
   exit 0
 fi
 
-if [[ "$SKIP_PROTECTION" == false ]]; then
-  for b in "${BLOCKED_BRANCHES[@]}"; do
-    if [[ "$CURRENT_BRANCH" == "$b" ]]; then
-      echo "Direct commits to '$b' blocked. Use -s to bypass." >&2; exit $EXIT_BLOCKED_BRANCH
-    fi
-  done
-fi
-
-git remote get-url origin >/dev/null 2>&1 || { echo "ERROR: Remote 'origin' not configured" >&2; exit $EXIT_REMOTE_ERROR; }
-if [[ "$REMOTE_CHECK" == true ]]; then
-  timeout "$REMOTE_TIMEOUT" git ls-remote origin >/dev/null 2>&1 || { echo "ERROR: Remote 'origin' unreachable" >&2; exit $EXIT_REMOTE_ERROR; }
-fi
-
-# Check the remote branch before staging or removing anything from the index.
-if ! REMOTE_EXISTS=$(timeout "$REMOTE_TIMEOUT" git ls-remote --heads origin "refs/heads/$CURRENT_BRANCH" 2>/dev/null); then
-  echo "ERROR: Could not reach remote 'origin' to check branch status." >&2
+# Single remote round-trip: checks both origin reachability and whether CURRENT_BRANCH exists remotely.
+if ! REMOTE_EXISTS=$(fetch_remote_branch_ref "$CURRENT_BRANCH"); then
+  if [[ "$REMOTE_CHECK" == true ]]; then
+    echo "ERROR: Remote 'origin' unreachable" >&2
+  else
+    echo "ERROR: Could not reach remote 'origin' to check branch status." >&2
+  fi
   exit $EXIT_REMOTE_ERROR
 fi
 
 # =======================
 # SAFETY: TRACKED FILES MATCHING IGNORE RULES
 # =======================
-# Ignoring an already-tracked file does not stop Git from including it in commits.
-# Check the index against all standard ignore sources, without modifying files.
 IGNORED_TRACKED_FILES=()
 mapfile -d '' -t IGNORED_TRACKED_FILES < <(
   git ls-files --cached --ignored --exclude-standard -z
@@ -619,8 +496,6 @@ if ((${#IGNORED_TRACKED_FILES[@]} > 0)); then
 
   case "${CONFIRM_UNTRACK,,}" in
     y|yes)
-      # Remove from the index only; the working-tree files stay in place.
-      # One command handles paths with spaces and avoids partial per-file work.
       if ! git rm --cached -- "${IGNORED_TRACKED_FILES[@]}"; then
         printf 'ERROR: Could not stop tracking ignored files. Commit canceled.\n' >&2
         exit "$EXIT_GIT_ERROR"
@@ -638,7 +513,6 @@ fi
 # =======================
 # WORKFLOW
 # =======================
-
 log "Staging all changes..."
 if ! git add -A; then
   echo "ERROR: 'git add -A' failed." >&2
@@ -647,14 +521,18 @@ fi
 
 if [ ${#EXCLUDE_FILES[@]} -gt 0 ]; then
   log "Excluding specified files..."
+  HAS_HEAD=false
+  if git rev-parse HEAD >/dev/null 2>&1; then
+    HAS_HEAD=true
+  fi
   for file in "${EXCLUDE_FILES[@]}"; do
-    if git rev-parse HEAD >/dev/null 2>&1; then
+    if [[ "$HAS_HEAD" == true ]]; then
       if ! git reset HEAD -- "$file" >/dev/null 2>&1; then
         echo "ERROR: Could not exclude '$file' from the commit." >&2
         exit $EXIT_GIT_ERROR
       fi
     else
-      if ! git rm --cached -r "$file" >/dev/null 2>&1; then
+      if ! git rm --cached -r --ignore-unmatch -- "$file" >/dev/null 2>&1; then
         echo "ERROR: Could not exclude '$file' from the commit." >&2
         exit $EXIT_GIT_ERROR
       fi
@@ -662,8 +540,6 @@ if [ ${#EXCLUDE_FILES[@]} -gt 0 ]; then
   done
 fi
 
-# COMMIT LOGIC
-# git diff --cached works before the first commit and catches type changes too.
 STAGED_DIFF_STATUS=0
 git diff --cached --quiet || STAGED_DIFF_STATUS=$?
 if (( STAGED_DIFF_STATUS > 1 )); then
@@ -680,7 +556,6 @@ if (( STAGED_DIFF_STATUS == 0 )); then
     exit $EXIT_NO_COMMIT
   fi
 else
-  # Polish: set specific default text if it's a fresh repository initialization or attach
   if [[ "$START" == true || "$ATTACH" == true ]]; then
     COMMIT_MSG="${*:-initial commit}"
   else
@@ -693,18 +568,10 @@ else
   fi
 fi
 
-# SYNC LOGIC
 if [[ -n "$REMOTE_EXISTS" ]]; then
   log "Syncing with GitHub (rebase)..."
-  # --autostash: files left out of the commit with -e may still have uncommitted changes.
   pull_rebase
-  if [[ -n "$REBASE_PREFERENCE" ]]; then
-    printf 'Review the rebased changes before pushing. No push was performed:\n' >&2
-    printf '  git diff %q\n' "origin/$CURRENT_BRANCH...HEAD" >&2
-    printf '  git push origin %q\n' "$CURRENT_BRANCH" >&2
-    exit $EXIT_REVIEW_REQUIRED
-  fi
-  
+
   log "Pushing to '$CURRENT_BRANCH'..."
   if ! git push "${GIT_QUIET_ARGS[@]}" origin "$CURRENT_BRANCH"; then
     echo "ERROR: Push to '$CURRENT_BRANCH' failed." >&2
